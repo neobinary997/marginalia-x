@@ -10,7 +10,7 @@ let instance = 0
 async function popup(t, initial = {}) {
   const {window} = new JSDOM(html)
   const doc = window.document
-  const settings = {enabled: false, blocked: [], hostname: 'docs.example.org', kind: 'web', ...initial}
+  const settings = {enabled: false, ...initial}
   const requests = []
   const changes = []
   let granted = false
@@ -30,9 +30,7 @@ async function popup(t, initial = {}) {
       if (message.type === 'count') return {count: 0}
       if (message.type === 'setSites') {
         changes.push(message)
-        if ('enabled' in message) settings.enabled = message.enabled
-        else if (message.blocked) settings.blocked.push(message.hostname)
-        else settings.blocked = settings.blocked.filter(host => host !== message.hostname)
+        settings.enabled = message.enabled
       }
       return {ok: true, ...settings}
     }}
@@ -59,45 +57,13 @@ test('首次开启直接申请全站权限，拒绝时保持关闭，关闭时�
   grant()
   await click('#webToggle')
   assert.equal(toggle.getAttribute('aria-checked'), 'true')
-  assert.equal(get('#currentSite').hidden, false)
+  assert.equal(get('#sites [role=switch]:not(#webToggle)'), null)
+  assert.equal(get('#blockedSites'), null)
   assert.equal(get('#sitesStatus').textContent, '')
   await click('#webToggle')
   assert.equal(toggle.getAttribute('aria-checked'), 'false')
-  assert.equal(get('#currentSite').hidden, true)
   assert.equal(requests.length, 2)
   assert.deepEqual(changes, [{type: 'setSites', enabled: true}, {type: 'setSites', enabled: false}])
-})
-
-test('按完整主机名禁用和恢复，列表可恢复其他网站', async t => {
-  const {get, click, changes, requests} = await popup(t, {enabled: true, blocked: ['example.org']})
-  const toggle = get('#siteToggle')
-  assert.equal(toggle.getAttribute('aria-checked'), 'true')
-  await click('#siteToggle')
-  assert.equal(toggle.getAttribute('aria-checked'), 'false')
-  assert.equal(get('#blockedCount').textContent, '2')
-  await click('#blockedSites summary')
-  assert.ok(get('#blockedSites').open)
-  await click('#blockedList button')
-  assert.equal(toggle.getAttribute('aria-checked'), 'false')
-  await click('#blockedList button')
-  assert.equal(toggle.getAttribute('aria-checked'), 'true')
-  assert.equal(get('#blockedSites').hidden, true)
-  assert.deepEqual(requests, [])
-  assert.deepEqual(changes, [
-    {type: 'setSites', hostname: 'docs.example.org', blocked: true},
-    {type: 'setSites', hostname: 'example.org', blocked: false},
-    {type: 'setSites', hostname: 'docs.example.org', blocked: false}
-  ])
-})
-
-test('X 和受限页面显示说明，隐藏当前站点开关', async t => {
-  for (const [kind, note] of [['x', /X 和 Twitter/], ['unsupported', /不支持/]]) {
-    await t.test(kind, async t => {
-      const {get} = await popup(t, {kind, enabled: true})
-      assert.ok(get('#currentSite').hidden)
-      assert.match(get('#siteNote').textContent, note)
-    })
-  }
 })
 
 test('站点设置读取失败时仍可编辑模型和外观', async t => {

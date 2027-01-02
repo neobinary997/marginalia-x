@@ -15,6 +15,32 @@ const xReader = (() => {
   }
   const postId = root => pathId(postPath(root))
 
+  // X removes lang from the translated body. Look for its own controls
+  // outside the text, never a "Show original" string in the post itself.
+  const settings = 'button[aria-label="About automatic translation"]'
+  const handled = new WeakMap()
+  function preferOriginal(root) {
+    const gear = root.querySelector(settings)
+    if (!gear) return
+    const id = postId(root)
+    if (!id || handled.get(root) === id) return
+    const button = gear.previousElementSibling?.querySelector(':scope > button')
+    const body = gear.parentElement.nextElementSibling
+    if (!body?.matches('div.whitespace-pre-wrap[dir="auto"], [data-testid="tweetText"]') ||
+        gear.closest(units) || button?.textContent.trim() !== 'Show original' ||
+        button.previousElementSibling?.textContent.trim() !== 'Translated from Chinese') return
+    handled.set(root, id)
+    button.click()
+  }
+
+  function rememberChoice(event) {
+    const button = event.target.closest?.('button')
+    if (!button?.parentElement.nextElementSibling?.matches(settings) ||
+        button.textContent.trim() !== 'Show translation') return
+    const root = button.closest(article)
+    if (root) handled.set(root, postId(root))
+  }
+
   function plain(element) {
     if (!element) return ''
     const clone = element.cloneNode(true)
@@ -166,12 +192,8 @@ const xReader = (() => {
   }
 
   function readable(node, item) {
-    if (item.kind !== 'post' || postId(node.closest(article)) !== item.id || plain(node) !== item.text) return false
-    const text = item.text.replace(/https?:\/\/\S+|@[\w]+/gi, '')
-    if (!/\p{L}/u.test(text) || /^zh\b/i.test(node.lang)) return false
-    return !/\p{Script=Han}/u.test(text) || /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text) ||
-      (text.match(/[a-z]/gi)?.length || 0) > (text.match(/\p{Script=Han}/gu)?.length || 0) * 2
+    return item.kind === 'post' && postId(node.closest(article)) === item.id && plain(node) === item.text
   }
 
-  return {units, article, describe, contextFor, selection, discussion, discussionPosts, readable}
+  return {units, article, describe, contextFor, selection, discussion, discussionPosts, readable, preferOriginal, rememberChoice}
 })()

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "旁译 Marginalia · AI 翻译与阅读助手",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "minimum_chrome_version": "112",
   "icons": {
     "16": "icons/16.png",
@@ -10,7 +10,7 @@
     "128": "icons/128.png"
   },
   "description": "在网页上选中文字，查看中文翻译或让 AI 结合上下文解读。可固定多个浮窗对照原文，在 X 上连续译读帖子和回复。支持自选模型服务或本地模型。",
-  "permissions": ["storage", "scripting", "activeTab"],
+  "permissions": ["storage", "scripting"],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": {

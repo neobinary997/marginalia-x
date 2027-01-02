@@ -6,28 +6,22 @@ export function siteOf(address) {
   if (address && /^https?:\/\//i.test(address)) {
     const {hostname, protocol, pathname} = new URL(address)
     if (protocol === 'https:' && /^(www\.)?(x|twitter)\.com$/.test(hostname)) {
-      return {kind:'x', hostname}
+      return {kind:'x'}
     }
     if (hostname !== 'chromewebstore.google.com' &&
         !(hostname === 'chrome.google.com' && pathname.startsWith('/webstore'))) {
-      return {kind:'web', hostname}
+      return {kind:'web'}
     }
   }
-  return {kind:'unsupported', hostname:''}
+  return {kind:'unsupported'}
 }
 
-async function settings() {
+export async function allowed() {
   const {webSites} = await chrome.storage.local.get('webSites')
-  const enabled = webSites?.enabled === true && await chrome.permissions.contains({origins})
-  return {enabled, blocked: webSites?.blocked ?? []}
+  return webSites?.enabled === true && await chrome.permissions.contains({origins})
 }
 
-export async function allowed(hostname) {
-  const {enabled, blocked} = await settings()
-  return enabled && !blocked.includes(hostname)
-}
-
-async function register({enabled, blocked}) {
+async function register(enabled) {
   const [existing] = await chrome.scripting.getRegisteredContentScripts({ids:[id]})
   if (!enabled) {
     if (existing) await chrome.scripting.unregisterContentScripts({ids:[id]})
@@ -35,8 +29,7 @@ async function register({enabled, blocked}) {
   }
   const excludeMatches = [
     ...chrome.runtime.getManifest().content_scripts[0].matches,
-    'https://chromewebstore.google.com/*', 'https://chrome.google.com/webstore*',
-    ...blocked.map(host => '*://' + host + '/*')
+    'https://chromewebstore.google.com/*', 'https://chrome.google.com/webstore*'
   ]
   const script = {id, matches:origins, excludeMatches, js:files, runAt:'document_idle'}
   if (existing) await chrome.scripting.updateContentScripts([script])
@@ -45,52 +38,39 @@ async function register({enabled, blocked}) {
 
 // Chrome's dynamic registration covers future navigations. Also apply a
 // toggle to existing documents, including other windows on the same site.
-async function applyToTabs({enabled, blocked}, host) {
+async function applyToTabs(enabled) {
   const tabs = await chrome.tabs.query({})
   // Issue commands in order but never queue a settings change behind a frozen
   // tab. A late injection must still pass the background's activation check.
   for (const tab of tabs) {
     if (tab.id == null || tab.discarded) continue
-    const {kind, hostname} = siteOf(tab.url)
-    if (host && host !== hostname) continue
-    if (!enabled || blocked.includes(hostname)) {
+    if (!enabled) {
       chrome.tabs.sendMessage(tab.id, {type:'disableWeb'}).catch(() => {})
-    } else if (kind === 'web') {
+    } else if (siteOf(tab.url).kind === 'web') {
       chrome.scripting.executeScript({target:{tabId:tab.id}, files}).catch(() => {})
     }
   }
 }
 
 async function update(change) {
-  const current = await settings()
-  const next = {...current}
+  const current = await allowed()
+  let enabled = current
   if (change?.type === 'setSites') {
-    if (typeof change.enabled === 'boolean') {
-      if (change.enabled && !await chrome.permissions.contains({origins})) {
-        throw new Error('请先允许访问 HTTP 和 HTTPS 网站。')
-      }
-      next.enabled = change.enabled
-    } else {
-      const {hostname, blocked} = change
-      if (!hostname || typeof hostname !== 'string' || hostname.includes('*') ||
-          new URL('https://' + hostname).hostname !== hostname || typeof blocked !== 'boolean') {
-        throw new Error('无效的网站设置。')
-      }
-      const hosts = new Set(current.blocked)
-      if (blocked) hosts.add(hostname)
-      else hosts.delete(hostname)
-      next.blocked = [...hosts].sort()
+    if (typeof change.enabled !== 'boolean') throw new Error('无效的网页划词设置。')
+    if (change.enabled && !await chrome.permissions.contains({origins})) {
+      throw new Error('请先允许访问 HTTP 和 HTTPS 网站。')
     }
+    enabled = change.enabled
   }
-  await register(next)
+  await register(enabled)
   try {
-    await chrome.storage.local.set({webSites:next})
+    await chrome.storage.local.set({webSites:{enabled}})
   } catch (error) {
     await register(current)
     throw error
   }
-  await applyToTabs(next, change?.hostname)
-  return next
+  await applyToTabs(enabled)
+  return {enabled}
 }
 
 // Serialize changes from different windows, updates and permission revocation.
@@ -102,7 +82,5 @@ export function syncSites(change) {
 }
 
 export async function siteSettings(message) {
-  const state = message.type === 'setSites' ? await syncSites(message) : await settings()
-  const [active] = await chrome.tabs.query({active:true, lastFocusedWindow:true})
-  return {...state, ...siteOf(active?.url)}
+  return message.type === 'setSites' ? syncSites(message) : {enabled: await allowed()}
 }

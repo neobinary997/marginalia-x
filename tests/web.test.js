@@ -400,3 +400,16 @@ test('展开和收起多行原文不请求模型，切换任务保留展开状�
   assert.equal(toggle.getAttribute('aria-expanded'), 'false')
   assert.equal(page.messages.length, 2)
 })
+
+test('中文选区只提供解读，在同一段里单独选中英文仍可翻译', async t => {
+  const page = fixture(t, '<p lang="zh">今天测试了 <b>Alpha Pro</b> 的新功能。</p>')
+  await page.inject()
+  page.select('p')
+  const visible = () => [...page.popup().querySelectorAll('button')].filter(button => !button.closest('[hidden]'))
+  assert.ok(!visible().some(button => button.textContent === '翻译'))
+  page.click('帮我理解')
+  page.select('b')
+  assert.ok(visible().some(button => button.textContent === '翻译'))
+  page.click('翻译')
+  assert.deepEqual(page.messages.map(m => [m.type, m.item.text]), [['explain','今天测试了 Alpha Pro 的新功能。'], ['translate','Alpha Pro']])
+})

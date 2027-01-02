@@ -54,7 +54,7 @@ async function handle(message, sender) {
   }
   const site = siteOf(sender.url)
   const web = site.kind === 'web'
-  if (site.kind === 'unsupported' || (web && (sender.frameId !== 0 || !await allowed(site.hostname)))) {
+  if (site.kind === 'unsupported' || (web && (sender.frameId !== 0 || !await allowed()))) {
     throw new Error('此页面未启用网页划词。')
   }
   if (message.type === 'appearance') {

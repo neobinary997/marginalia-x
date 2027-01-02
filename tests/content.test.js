@@ -102,3 +102,43 @@ test('主帖仍在页面时，推荐区的手动翻译和划词也不带入讨�
   range.selectNodeContents(other)
   assert.deepEqual({...reader.selection(range,'Other',scope).context}, {})
 })
+
+test('X 只切回中文原帖，支持动态加载和节点复用，保留用户手动选择', async t => {
+  const body = (language, original = false) => `<div><div>
+    ${original ? '' : '<span>Translated from ' + language + '</span>'}
+    <button type="button"><span>${original ? 'Show translation' : 'Show original'}</span></button>
+    </div><button aria-label="About automatic translation"></button></div>
+    <div dir="auto" class="whitespace-pre-wrap" ${original ? 'lang="zh"' : ''}>${original ? '今天发布了新模型' : 'A translated post'}</div>`
+  const post = (id, ...args) => `<li data-href="/user/status/${id}"><article>${body(...args)}</article></li>`
+  const {window,doc} = fixture(t, '<ul>' + post(1,'Chinese') + post(2,'French') +
+    modern(3, 'Translated from Chinese<button>Show original</button>') + post(4,'Chinese',true) + '</ul>')
+  const clicks = []
+  doc.addEventListener('click', event => {
+    const button = event.target.closest('button')
+    const root = button.closest('article')
+    clicks.push([root.parentElement.dataset.href, button.textContent])
+    root.innerHTML = body('Chinese', button.textContent === 'Show original')
+  })
+  const calls = []
+  window.CSSStyleSheet.prototype.replaceSync = () => {}
+  window.chrome = {runtime:{onMessage:{addListener(){}}, async sendMessage({type,item}) {
+    if (type !== 'appearance') calls.push([type,item.id])
+    return {ok:true}
+  }}}
+  window.eval(JSON.parse(source('manifest.json')).content_scripts[0].js.map(source).join('\n;'))
+  await delay(120)
+  assert.deepEqual(clicks, [['/user/status/1','Show original']])
+  const first = doc.querySelector('article')
+  assert.ok(first.querySelector('[lang=zh] + x-reader-ui'))
+  first.querySelector('button span').click()
+  doc.querySelector('li:last-child button span').click()
+  doc.querySelector('ul').insertAdjacentHTML('beforeend',post(5,'Chinese'))
+  await delay(120)
+  assert.deepEqual(clicks.slice(1), [
+    ['/user/status/1','Show translation'], ['/user/status/4','Show translation'], ['/user/status/5','Show original']
+  ])
+  first.parentElement.dataset.href = '/user/status/6'
+  await delay(120)
+  assert.deepEqual(clicks.slice(4), [['/user/status/6','Show original']])
+  assert.deepEqual(calls, [['read','3']])
+})

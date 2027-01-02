@@ -22,7 +22,7 @@ test('安装入口引用的文件均存在，静态内容脚本只匹配 X 和 T
   for (const rule of manifest.content_scripts.flatMap(entry => entry.matches)) {
     assert.match(rule,/^https:\/\/(www\.)?(x|twitter)\.com\/\*$/)
   }
-  assert.deepEqual(manifest.permissions,['storage','scripting','activeTab'])
+  assert.deepEqual(manifest.permissions,['storage','scripting'])
   assert.deepEqual(manifest.optional_host_permissions,['https://*/*','http://*/*'])
 })
 

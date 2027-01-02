@@ -36,8 +36,20 @@
     return el
   }
 
+  function isEnglish(text, lang) {
+    if (lang && !/^(en|und|mul)(-|$)/i.test(lang)) return false
+    // Compare words, not Latin letters: a few long product names can
+    // otherwise outweigh the surrounding Chinese sentence.
+    const body = text.replace(/https?:\/\/\S+|@\w+/gi, '')
+    const words = body.match(/[a-z]+/gi)?.length || 0
+    const other = body.replace(/\p{Script=Latin}/gu, '').match(/\p{L}/gu)?.length || 0
+    return words > other
+  }
+
   function panel(item, node, rect, anchor = node) {
     const popup = !node
+    const lang = node?.lang
+    const translatable = isEnglish(item.text, lang)
     const host = document.createElement('x-reader-ui')
     const shadow = host.attachShadow({mode: 'closed'})
     shadow.adoptedStyleSheets = [styles]
@@ -122,6 +134,7 @@
       if (!popup) closed = !closed
       render()
     }, 'translate')
+    translate.hidden = !translatable
     const translateLabel = element('span')
     translate.append(translateLabel)
     const arrow = icon('chevron')
@@ -298,6 +311,7 @@
     }
 
     async function load(active, force = false) {
+      if (!translatable || (node && node.lang !== lang)) return {}
       const token = ++sequence
       if (active) {
         busy = true
@@ -350,11 +364,12 @@
       })
       node.after(host)
       reading.observe(node, item)
-      load(false)
+      if (translatable) load(false)
     }
     refreshTheme()
     render()
-    return {host, item, updateEntry, refreshTheme, keepPosition, ready: () => checked && !busy && !value, translate: () => load(true)}
+    return {host, item, lang, updateEntry, refreshTheme, keepPosition,
+      ready: () => checked && !busy && !value && node.lang === lang, translate: () => load(true)}
   }
 
   function same(a, b) {
@@ -362,8 +377,13 @@
   }
 
   const dirty = new Set()
+  const changedPosts = new Set()
   function flush() {
     scanTimer = null
+    for (const root of changedPosts) {
+      if (root.isConnected) xReader.preferOriginal(root)
+    }
+    changedPosts.clear()
     for (const [node, current] of panels) {
       if (!node.isConnected || !node.matches(units) || node.nextElementSibling !== current.host) {
         if (openedMenu?.host === current.host) openedMenu.close()
@@ -377,7 +397,7 @@
       if (!node.isConnected || !node.matches(units)) continue
       const item = describe(node)
       const current = panels.get(node)
-      if (same(current?.item, item)) {
+      if (same(current?.item, item) && current.lang === node.lang) {
         current.updateEntry()
         continue
       }
@@ -392,6 +412,8 @@
   }
 
   function collect(root) {
+    if (root.matches?.(article)) changedPosts.add(root)
+    root.querySelectorAll?.(article).forEach(post => changedPosts.add(post))
     if (root.matches?.(units)) dirty.add(root)
     root.querySelectorAll?.(units).forEach(node => dirty.add(node))
   }
@@ -400,17 +422,20 @@
     for (const change of changes) {
       const element = change.target.nodeType === 1 ? change.target : change.target.parentElement
       if (!element) continue
+      const post = element.closest(article)
+      if (post) changedPosts.add(post)
       for (const child of change.addedNodes) if (child.nodeType === 1) collect(child)
       if (change.removedNodes.length) removed = true
       const unit = element.closest(units)
       if (unit) dirty.add(unit)
       else if (change.type === 'attributes' || [...change.addedNodes].some(n => n.nodeName === 'A' || n.nodeName === 'TIME')) {
-        collect(element.closest(article) || element)
+        collect(post || element)
       }
     }
-    if ((dirty.size || removed) && !scanTimer) scanTimer = setTimeout(flush, 55)
+    if ((dirty.size || changedPosts.size || removed) && !scanTimer) scanTimer = setTimeout(flush, 55)
   })
   if (onX) {
+    document.addEventListener('click', xReader.rememberChoice, {capture: true, signal})
     observer.observe(document.body, {
       subtree: true, childList: true, characterData: true, attributes: true,
       attributeFilter: ['data-href', 'href', 'lang', 'data-testid']

@@ -64,7 +64,7 @@ function fixture(t, html, {path = '/user/status/1', cache = new Map(), translate
   const ids = () => calls.filter(call => call.type === 'translate').map(call => call.item.id)
   const context = id => calls.find(call => call.type === 'translate' && call.item.id === id).item.context
   const scroll = () => window.dispatchEvent(new window.Event('scroll'))
-  return {window, doc, calls, buttons, click, ids, context, scroll}
+  return {window, doc, calls, buttons, click, ids, context, scroll, shadows}
 }
 
 test('信息流只读取缓存，详情页仅主帖提供译读入口', async t => {
@@ -79,6 +79,44 @@ test('信息流只读取缓存，详情页仅主帖提供译读入口', async t 
   for (const page of [feed, detail]) {
     assert.deepEqual(page.calls.map(call => call.type), ['read', 'read'])
   }
+})
+
+test('中文主帖含英文产品名时隐藏翻译入口和旧译文，保留解读和译读入口', async t => {
+  const page = fixture(t, legacy(1, '新版 Alpha Pro 已发布，支持 Beta 和 Gamma', 'zh-CN'), {
+    cache: new Map([['1', '旧译文']])
+  })
+  assert.equal(page.buttons('翻译成中文').length, 0)
+  await delay(0)
+  const host = page.doc.querySelector('x-reader-ui')
+  assert.equal(page.shadows.get(host).textContent.includes('旧译文'), false)
+  assert.equal(page.buttons('帮我理解').length, 1)
+  assert.equal(page.buttons('译读本帖').length, 1)
+  assert.deepEqual(page.ids(), [])
+})
+
+test('译读中文主帖时只翻译英文回复，跳过法语和误标为英文的中文混排', async t => {
+  const page = fixture(t, legacy(1, '新版 Alpha Pro 已发布', 'zh') +
+    legacy(2, 'Bonjour tout le monde', 'fr') +
+    legacy(3, '今天发布了 AlphaPro 和 BetaPlus，大家觉得怎么样？', 'en') +
+    legacy(4, 'The new version is available.', 'en-US'))
+  page.click('译读本帖')
+  await until(() => page.ids().includes('4'), '应翻译英文回复')
+  assert.deepEqual(page.ids(), ['4'])
+  assert.equal(page.buttons('翻译成中文').length, 0)
+  assert.equal(page.buttons('收起译文').length, 1)
+})
+
+test('正文不变时，语言标签变更也会撤回和恢复翻译入口', async t => {
+  const page = fixture(t, legacy(1, 'Alpha Pro', 'en'))
+  const node = page.doc.querySelector('[data-testid="tweetText"]')
+  assert.equal(page.buttons('翻译成中文').length, 1)
+  node.lang = 'zh-Hans'
+  await until(() => page.buttons('翻译成中文').length === 0, '中文标签应撤回翻译入口')
+  assert.equal(page.buttons('帮我理解').length, 1)
+  node.lang = 'en-GB'
+  await until(() => page.buttons('翻译成中文').length === 1, '英文标签应恢复翻译入口')
+  page.click('翻译成中文')
+  assert.deepEqual(page.ids(), ['1'])
 })
 
 test('主帖计入每批 20 条，缓存和中文跳过，用户确认后才继续', async t => {
